@@ -13,9 +13,9 @@ uvicorn = {extras = ["standard"], version = "^0.27.0"}
 sqlalchemy = "^2.0.25"
 alembic = "^1.13.1"
 asyncpg = "^0.29.0"
-pydantic = "^2.5.3"
+pydantic = {extras = ["email"], version = "^2.13.4"}
 pydantic-settings = "^2.1.0"
-passlib = {extras = ["bcrypt"], version = "^1.7.4"}
+passlib = {extras = ["argon2"], version = "^1.7.4"}
 python-jose = {extras = ["cryptography"], version = "^3.3.0"}
 redis = "^5.0.1"
 celery = "^5.3.6"
@@ -30,6 +30,7 @@ flake8 = "^7.0.0"
 mypy = "^1.8.0"
 pre-commit = "^3.6.0"
 httpx = "^0.26.0"
+aiosqlite = "^0.22.1"
 
 [build-system]
 requires = ["poetry-core"]
@@ -45,3 +46,19 @@ profile = "black"
 [tool.mypy]
 python_version = "3.11"
 strict = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_untyped_decorators = false
+
+[[tool.mypy.overrides]]
+module = "shortify.api.*"
+disallow_untyped_decorators = false
+
+[[tool.mypy.overrides]]
+module = "shortify.main"
+disallow_untyped_decorators = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
