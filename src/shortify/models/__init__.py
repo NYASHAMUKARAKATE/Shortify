@@ -1,6 +1,7 @@
 """Database models."""
 
-from shortify.models.base import Base
-from shortify.models.user import User
+from .base import Base
+from .url import URL
+from .user import User
 
-__all__ = ["Base", "User"]
+__all__ = ["Base", "User", "URL"]
