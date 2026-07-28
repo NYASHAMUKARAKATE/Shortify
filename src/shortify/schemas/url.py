@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl
 
 
 class URLCreate(BaseModel):
@@ -8,7 +8,16 @@ class URLCreate(BaseModel):
 
     original_url: HttpUrl
     # Optional custom alias
-    short_code: str | None = None
+    short_code: str | None = Field(
+        None,
+        min_length=3,
+        max_length=20,
+        pattern=r"^[a-zA-Z0-9_-]+$",
+        description=(
+            "Custom alias for the URL. "
+            "Must be alphanumeric, underscores, or hyphens."
+        ),
+    )
 
 
 class URLResponse(BaseModel):
