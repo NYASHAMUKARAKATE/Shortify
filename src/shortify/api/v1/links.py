@@ -63,3 +63,54 @@ async def create_short_url(
     await db.commit()
     await db.refresh(db_url)
     return db_url
+
+
+@router.get(
+    "",
+    response_model=list[URLResponse],
+    summary="Get all short URLs",
+)
+async def read_short_urls(
+    *,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    skip: int = 0,
+    limit: int = 100,
+) -> Any:
+    """Retrieve all short URLs for the authenticated user."""
+    stmt = (
+        select(URL)
+        .where(URL.user_id == current_user.id)
+        .where(URL.is_active.is_(True))
+        .offset(skip)
+        .limit(limit)
+    )
+    result = await db.execute(stmt)
+    urls = result.scalars().all()
+    return urls
+
+
+@router.delete(
+    "/{url_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a short URL",
+)
+async def delete_short_url(
+    *,
+    db: AsyncSession = Depends(get_db_session),
+    url_id: str,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    """Soft delete a short URL for the authenticated user."""
+    stmt = select(URL).where(URL.id == url_id, URL.user_id == current_user.id)
+    result = await db.execute(stmt)
+    db_url = result.scalars().first()
+
+    if not db_url:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="URL not found"
+        )
+
+    db_url.is_active = False
+    db.add(db_url)
+    await db.commit()
