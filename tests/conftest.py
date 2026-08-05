@@ -1,9 +1,11 @@
 from collections.abc import AsyncGenerator
 
 import pytest
+from fakeredis.aioredis import FakeRedis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from shortify.core.cache import CacheService, get_cache
 from shortify.core.database import get_db_session
 from shortify.main import app
 from shortify.models.base import Base
@@ -30,11 +32,24 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 @pytest.fixture(scope="function")
-async def async_client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+async def fake_redis() -> AsyncGenerator[FakeRedis, None]:
+    client: FakeRedis = FakeRedis(decode_responses=True)
+    yield client
+    await client.aclose()
+
+
+@pytest.fixture(scope="function")
+async def async_client(
+    db_session: AsyncSession, fake_redis: FakeRedis
+) -> AsyncGenerator[AsyncClient, None]:
     async def override_get_db_session() -> AsyncGenerator[AsyncSession, None]:
         yield db_session
 
+    def override_get_cache() -> CacheService:
+        return CacheService(fake_redis)
+
     app.dependency_overrides[get_db_session] = override_get_db_session
+    app.dependency_overrides[get_cache] = override_get_cache
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

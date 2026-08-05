@@ -6,10 +6,13 @@ from sqlalchemy.future import select
 
 from shortify.api.deps import get_current_user
 from shortify.core.base62 import generate_short_code
+from shortify.core.cache import CacheService, get_cache
 from shortify.core.database import get_db_session
 from shortify.models.url import URL
 from shortify.models.user import User
 from shortify.schemas.url import URLCreate, URLResponse
+
+CACHE_PREFIX = "shortify:url:"
 
 router = APIRouter(prefix="/links", tags=["Links"])
 
@@ -100,8 +103,9 @@ async def delete_short_url(
     db: AsyncSession = Depends(get_db_session),
     url_id: str,
     current_user: User = Depends(get_current_user),
+    cache: CacheService = Depends(get_cache),
 ) -> None:
-    """Soft delete a short URL for the authenticated user."""
+    """Soft delete a short URL and invalidate its cache."""
     stmt = select(URL).where(URL.id == url_id, URL.user_id == current_user.id)
     result = await db.execute(stmt)
     db_url = result.scalars().first()
@@ -114,3 +118,6 @@ async def delete_short_url(
     db_url.is_active = False
     db.add(db_url)
     await db.commit()
+
+    # Invalidate cache
+    await cache.delete(f"{CACHE_PREFIX}{db_url.short_code}")
