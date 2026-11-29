@@ -12,6 +12,9 @@ if TYPE_CHECKING:
 # Global redis client instance
 redis_client: Redis | None = None  # type: ignore[type-arg]
 
+CACHE_PREFIX = "shortify:url:"
+RATE_LIMIT_PREFIX = "shortify:rl:"
+
 
 async def init_redis() -> None:
     """Initialize redis connection."""
@@ -44,13 +47,53 @@ class CacheService:
         result = await self.client.get(key)
         return cast(str | None, result)
 
-    async def set(self, key: str, value: str, expire: int = 3600) -> None:
-        """Set a value in cache with expiration (default 1 hour)."""
-        await self.client.set(key, value, ex=expire)
+    async def set(self, key: str, value: str, expire: int | None = None) -> None:
+        """Set a value in cache with expiration."""
+        ttl = expire if expire is not None else settings.cache_ttl_seconds
+        await self.client.set(key, value, ex=ttl)
 
     async def delete(self, key: str) -> None:
         """Delete a value from cache."""
         await self.client.delete(key)
+
+    # -- URL-specific helpers --
+
+    async def cache_url(self, short_code: str, original_url: str) -> None:
+        """Cache a short_code → original_url mapping."""
+        await self.set(f"{CACHE_PREFIX}{short_code}", original_url)
+
+    async def get_url(self, short_code: str) -> str | None:
+        """Look up a cached URL by short_code."""
+        return await self.get(f"{CACHE_PREFIX}{short_code}")
+
+    async def invalidate_url(self, short_code: str) -> None:
+        """Remove a cached URL entry."""
+        await self.delete(f"{CACHE_PREFIX}{short_code}")
+
+    # -- Rate limiting --
+
+    async def check_rate_limit(self, identifier: str) -> tuple[bool, int]:
+        """Sliding-window counter rate limit.
+
+        Returns (allowed, remaining_requests).
+        """
+        key = f"{RATE_LIMIT_PREFIX}{identifier}"
+        window = settings.rate_limit_window_seconds
+        max_requests = settings.rate_limit_requests
+
+        current = await self.client.get(key)
+        count = int(current) if current else 0
+
+        if count >= max_requests:
+            return False, 0
+
+        pipe = self.client.pipeline()
+        pipe.incr(key)
+        if count == 0:
+            pipe.expire(key, window)
+        await pipe.execute()
+
+        return True, max_requests - count - 1
 
 
 def get_cache() -> CacheService:

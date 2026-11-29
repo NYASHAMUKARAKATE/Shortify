@@ -9,8 +9,6 @@ from shortify.models.url import URL
 
 router = APIRouter(tags=["Redirects"])
 
-CACHE_PREFIX = "shortify:url:"
-
 
 async def track_click(db: AsyncSession, url: URL) -> None:
     """Increment click counter (to be replaced by Celery later)."""
@@ -26,10 +24,8 @@ async def redirect_to_url(
     cache: CacheService = Depends(get_cache),
 ) -> RedirectResponse:
     """Redirect a short code to its original URL."""
-    cache_key = f"{CACHE_PREFIX}{short_code}"
-
     # 1. Check cache
-    cached_url = await cache.get(cache_key)
+    cached_url = await cache.get_url(short_code)
     if cached_url:
         return RedirectResponse(
             url=cached_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT
@@ -45,8 +41,8 @@ async def redirect_to_url(
             status_code=status.HTTP_404_NOT_FOUND, detail="URL not found"
         )
 
-    # 3. Populate cache
-    await cache.set(cache_key, db_url.original_url)
+    # 3. Populate cache (warm)
+    await cache.cache_url(short_code, db_url.original_url)
 
     # 4. Track click
     await track_click(db, db_url)

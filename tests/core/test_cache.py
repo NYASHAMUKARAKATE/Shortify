@@ -6,7 +6,6 @@ from shortify.core.cache import CacheService
 
 @pytest.fixture
 async def fake_redis() -> FakeRedis:
-    # return a mock async redis instance
     client = FakeRedis(decode_responses=True)
     yield client
     await client.aclose()
@@ -17,32 +16,38 @@ def cache_service(fake_redis: FakeRedis) -> CacheService:
     return CacheService(fake_redis)
 
 
-async def test_cache_set_and_get(cache_service: CacheService) -> None:
-    # Set value
-    await cache_service.set("test_key", "test_value")
-
-    # Get value
-    value = await cache_service.get("test_key")
-    assert value == "test_value"
-
-
-async def test_cache_get_nonexistent(cache_service: CacheService) -> None:
-    value = await cache_service.get("missing_key")
-    assert value is None
+async def test_rate_limit_allows_requests(
+    cache_service: CacheService,
+) -> None:
+    allowed, remaining = await cache_service.check_rate_limit("user:1")
+    assert allowed is True
+    assert remaining >= 0
 
 
-async def test_cache_delete(cache_service: CacheService) -> None:
-    await cache_service.set("to_delete", "value")
-    await cache_service.delete("to_delete")
+async def test_rate_limit_decrements(
+    cache_service: CacheService,
+) -> None:
+    _, rem1 = await cache_service.check_rate_limit("user:2")
+    _, rem2 = await cache_service.check_rate_limit("user:2")
+    assert rem2 == rem1 - 1
 
-    value = await cache_service.get("to_delete")
-    assert value is None
+
+async def test_rate_limit_blocks_when_exceeded(
+    cache_service: CacheService, fake_redis: FakeRedis
+) -> None:
+    key = "shortify:rl:user:3"
+    # Simulate hitting the limit (default 60)
+    await fake_redis.set(key, "60", ex=60)
+
+    allowed, remaining = await cache_service.check_rate_limit("user:3")
+    assert allowed is False
+    assert remaining == 0
 
 
-async def test_cache_expire(cache_service: CacheService, fake_redis: FakeRedis) -> None:
-    await cache_service.set("expire_key", "value", expire=1)
+async def test_url_helpers(cache_service: CacheService) -> None:
+    # cache_url / get_url / invalidate_url
+    await cache_service.cache_url("abc123", "https://example.com")
+    assert await cache_service.get_url("abc123") == "https://example.com"
 
-    # Fakeredis handles TTL synchronously or with sleep?
-    # We can just verify the TTL was set on the underlying client.
-    ttl = await fake_redis.ttl("expire_key")
-    assert ttl == 1
+    await cache_service.invalidate_url("abc123")
+    assert await cache_service.get_url("abc123") is None

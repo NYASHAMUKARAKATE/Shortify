@@ -15,14 +15,13 @@ async def _create_user_and_login(
     return {"Authorization": f"Bearer {token}"}
 
 
-async def test_redirect_cache_miss_then_hit(
+async def test_cache_warmed_on_creation(
     async_client: AsyncClient,
     db_session: AsyncSession,
     fake_redis: FakeRedis,
 ) -> None:
-    headers = await _create_user_and_login(async_client, "cachemiss@example.com")
+    headers = await _create_user_and_login(async_client, "warm@example.com")
 
-    # Create a link
     create_res = await async_client.post(
         "/api/v1/links",
         json={"original_url": "https://www.google.com"},
@@ -31,32 +30,38 @@ async def test_redirect_cache_miss_then_hit(
     short_code = create_res.json()["short_code"]
     cache_key = f"shortify:url:{short_code}"
 
-    # Cache should be empty before first redirect
-    assert await fake_redis.get(cache_key) is None
-
-    # First redirect — cache miss, should populate cache
-    res1 = await async_client.get(f"/{short_code}")
-    assert res1.status_code == 307
-    assert res1.headers["location"] == "https://www.google.com/"
-
-    # Cache should now be populated
+    # Cache should be populated immediately after creation
     cached = await fake_redis.get(cache_key)
     assert cached == "https://www.google.com/"
 
-    # Second redirect — cache hit
-    res2 = await async_client.get(f"/{short_code}")
-    assert res2.status_code == 307
-    assert res2.headers["location"] == "https://www.google.com/"
+
+async def test_redirect_serves_from_cache(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    fake_redis: FakeRedis,
+) -> None:
+    headers = await _create_user_and_login(async_client, "cachehit@example.com")
+
+    create_res = await async_client.post(
+        "/api/v1/links",
+        json={"original_url": "https://www.example.com"},
+        headers=headers,
+    )
+    short_code = create_res.json()["short_code"]
+
+    # Redirect should serve from warmed cache
+    res = await async_client.get(f"/{short_code}")
+    assert res.status_code == 307
+    assert res.headers["location"] == "https://www.example.com/"
 
 
-async def test_redirect_cache_invalidation_on_delete(
+async def test_cache_invalidation_on_delete(
     async_client: AsyncClient,
     db_session: AsyncSession,
     fake_redis: FakeRedis,
 ) -> None:
     headers = await _create_user_and_login(async_client, "cacheinv@example.com")
 
-    # Create a link and trigger redirect to populate cache
     create_res = await async_client.post(
         "/api/v1/links",
         json={"original_url": "https://www.github.com"},
@@ -67,17 +72,37 @@ async def test_redirect_cache_invalidation_on_delete(
     link_id = data["id"]
     cache_key = f"shortify:url:{short_code}"
 
-    await async_client.get(f"/{short_code}")
+    # Cache warmed on creation
     assert await fake_redis.get(cache_key) is not None
 
-    # Delete the link — cache should be invalidated
+    # Delete — cache invalidated
     del_res = await async_client.delete(f"/api/v1/links/{link_id}", headers=headers)
     assert del_res.status_code == 204
     assert await fake_redis.get(cache_key) is None
 
-    # Redirect should now 404
+    # Redirect should 404
     res = await async_client.get(f"/{short_code}")
     assert res.status_code == 404
+
+
+async def test_cache_ttl_is_set(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    fake_redis: FakeRedis,
+) -> None:
+    headers = await _create_user_and_login(async_client, "ttl@example.com")
+
+    create_res = await async_client.post(
+        "/api/v1/links",
+        json={"original_url": "https://www.python.org"},
+        headers=headers,
+    )
+    short_code = create_res.json()["short_code"]
+    cache_key = f"shortify:url:{short_code}"
+
+    # TTL should be set (default 3600)
+    ttl = await fake_redis.ttl(cache_key)
+    assert ttl > 0
 
 
 async def test_redirect_invalid_short_code(

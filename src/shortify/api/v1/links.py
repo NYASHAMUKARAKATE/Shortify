@@ -12,8 +12,6 @@ from shortify.models.url import URL
 from shortify.models.user import User
 from shortify.schemas.url import URLCreate, URLResponse
 
-CACHE_PREFIX = "shortify:url:"
-
 router = APIRouter(prefix="/links", tags=["Links"])
 
 
@@ -28,8 +26,9 @@ async def create_short_url(
     db: AsyncSession = Depends(get_db_session),
     url_in: URLCreate,
     current_user: User = Depends(get_current_user),
+    cache: CacheService = Depends(get_cache),
 ) -> Any:
-    """Create a new shortened URL for the authenticated user."""
+    """Create a new shortened URL and warm the cache."""
 
     short_code = url_in.short_code
 
@@ -65,6 +64,10 @@ async def create_short_url(
     db.add(db_url)
     await db.commit()
     await db.refresh(db_url)
+
+    # Warm the cache immediately
+    await cache.cache_url(db_url.short_code, db_url.original_url)
+
     return db_url
 
 
@@ -120,4 +123,4 @@ async def delete_short_url(
     await db.commit()
 
     # Invalidate cache
-    await cache.delete(f"{CACHE_PREFIX}{db_url.short_code}")
+    await cache.invalidate_url(db_url.short_code)
