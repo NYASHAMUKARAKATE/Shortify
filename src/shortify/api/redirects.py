@@ -1,17 +1,25 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from shortify.core.cache import CacheService, get_cache
 from shortify.core.database import get_db_session
+from shortify.models.click import Click
 from shortify.models.url import URL
 
 router = APIRouter(tags=["Redirects"])
 
 
-async def track_click(db: AsyncSession, url: URL) -> None:
-    """Increment click counter (to be replaced by Celery later)."""
+async def record_click(db: AsyncSession, url: URL, request: Request) -> None:
+    """Record a click event with request metadata."""
+    click = Click(
+        url_id=url.id,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        referrer=request.headers.get("referer"),
+    )
+    db.add(click)
     url.clicks += 1
     db.add(url)
     await db.commit()
@@ -20,6 +28,7 @@ async def track_click(db: AsyncSession, url: URL) -> None:
 @router.get("/{short_code}", summary="Redirect to original URL")
 async def redirect_to_url(
     short_code: str,
+    request: Request,
     db: AsyncSession = Depends(get_db_session),
     cache: CacheService = Depends(get_cache),
 ) -> RedirectResponse:
@@ -28,7 +37,8 @@ async def redirect_to_url(
     cached_url = await cache.get_url(short_code)
     if cached_url:
         return RedirectResponse(
-            url=cached_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT
+            url=cached_url,
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
         )
 
     # 2. DB fallback
@@ -38,14 +48,15 @@ async def redirect_to_url(
 
     if not db_url:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="URL not found"
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="URL not found",
         )
 
-    # 3. Populate cache (warm)
+    # 3. Populate cache
     await cache.cache_url(short_code, db_url.original_url)
 
-    # 4. Track click
-    await track_click(db, db_url)
+    # 4. Record click event
+    await record_click(db, db_url, request)
 
     # 5. Redirect
     return RedirectResponse(

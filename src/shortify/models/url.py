@@ -24,3 +24,4 @@ class URL(Base):
     user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), nullable=False)
 
     owner = relationship("User", back_populates="urls")
+    click_events = relationship("Click", back_populates="url", lazy="dynamic")

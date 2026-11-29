@@ -1,6 +1,9 @@
 from fakeredis.aioredis import FakeRedis
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
+from shortify.models.click import Click
 
 
 async def _create_user_and_login(
@@ -111,3 +114,36 @@ async def test_redirect_invalid_short_code(
     res = await async_client.get("/nonexistent")
     assert res.status_code == 404
     assert res.json()["detail"] == "URL not found"
+
+
+async def test_redirect_records_click_on_cache_miss(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    fake_redis: FakeRedis,
+) -> None:
+    headers = await _create_user_and_login(async_client, "clicks@example.com")
+
+    create_res = await async_client.post(
+        "/api/v1/links",
+        json={"original_url": "https://www.clicktest.com"},
+        headers=headers,
+    )
+    data = create_res.json()
+    short_code = data["short_code"]
+    url_id = data["id"]
+
+    # Clear the warmed cache to force a DB hit
+    await fake_redis.delete(f"shortify:url:{short_code}")
+
+    # Redirect with custom user-agent
+    res = await async_client.get(
+        f"/{short_code}",
+        headers={"User-Agent": "TestBot/1.0"},
+    )
+    assert res.status_code == 307
+
+    # Verify a Click record was created
+    result = await db_session.execute(select(Click).where(Click.url_id == url_id))
+    clicks = result.scalars().all()
+    assert len(clicks) == 1
+    assert clicks[0].user_agent == "TestBot/1.0"
