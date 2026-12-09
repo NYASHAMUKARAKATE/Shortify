@@ -6,6 +6,7 @@ from sqlalchemy.future import select
 
 from shortify.api.redirects import dispatch_click_celery
 from shortify.core.config import settings
+from shortify.core.privacy import hash_ip, lookup_country
 from shortify.models.click import Click
 from shortify.models.url import URL
 from shortify.models.user import User
@@ -67,6 +68,24 @@ async def test_persist_click_and_missing_code(db_session: AsyncSession) -> None:
         .all()
     )
     assert len(clicks) == 1
-    assert clicks[0].ip_address == "10.0.0.1"
+    assert clicks[0].ip_hash == hash_ip("10.0.0.1")
+    assert clicks[0].ip_hash != "10.0.0.1"
+    assert clicks[0].country == "LOCAL"
     assert clicks[0].user_agent == "WorkerTest/1.0"
     assert clicks[0].referrer == "https://x.com"
+
+
+def test_privacy_hash_ip_and_lookup_country() -> None:
+    assert hash_ip(None) is None
+    hashed = hash_ip("8.8.8.8")
+    assert hashed is not None
+    assert len(hashed) == 64
+    assert hashed == hash_ip("8.8.8.8")
+    assert hashed != hash_ip("1.1.1.1")
+
+    assert lookup_country(None) is None
+    assert lookup_country("127.0.0.1") == "LOCAL"
+    assert lookup_country("192.168.1.5") == "LOCAL"
+    assert lookup_country("not-an-ip") == "UNKNOWN"
+    public_country = lookup_country("8.8.8.8")
+    assert public_country in {"US", "GB", "DE", "CA", "FR", "JP", "ZA", "AU"}

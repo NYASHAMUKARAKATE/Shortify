@@ -6,7 +6,8 @@ from pydantic import BaseModel
 class ClickResponse(BaseModel):
     id: str
     url_id: str
-    ip_address: str | None
+    ip_hash: str | None
+    country: str | None
     user_agent: str | None
     referrer: str | None
     created_at: datetime

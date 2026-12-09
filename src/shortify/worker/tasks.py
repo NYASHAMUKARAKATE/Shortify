@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.future import select
 
 from shortify.core.database import async_session_maker
+from shortify.core.privacy import hash_ip, lookup_country
 from shortify.models.click import Click
 from shortify.models.url import URL
 from shortify.worker.celery_app import celery_app
@@ -25,7 +26,8 @@ async def persist_click(
 
         click = Click(
             url_id=db_url.id,
-            ip_address=ip_address,
+            ip_hash=hash_ip(ip_address),
+            country=lookup_country(ip_address),
             user_agent=user_agent,
             referrer=referrer,
         )
