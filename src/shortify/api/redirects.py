@@ -1,18 +1,39 @@
+from collections.abc import Callable
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from shortify.api.deps import rate_limit
 from shortify.core.cache import CacheService, get_cache
 from shortify.core.config import settings
-from shortify.core.database import get_db_session, get_session_factory
-from shortify.models.click import Click
+from shortify.core.database import get_db_session
 from shortify.models.url import URL
+from shortify.worker.tasks import record_click_task
 
 router = APIRouter(tags=["Redirects"])
+
+ClickDispatcher = Callable[
+    [BackgroundTasks, str, str | None, str | None, str | None], None
+]
+
+
+def dispatch_click_celery(
+    _background_tasks: BackgroundTasks,
+    short_code: str,
+    ip_address: str | None,
+    user_agent: str | None,
+    referrer: str | None,
+) -> None:
+    """Publish click event to Celery worker."""
+    record_click_task.delay(short_code, ip_address, user_agent, referrer)
+
+
+def get_click_dispatcher() -> ClickDispatcher:
+    """Dependency returning the click-tracking dispatcher."""
+    return dispatch_click_celery
 
 
 def _error_response(
@@ -32,32 +53,6 @@ def _error_response(
     return JSONResponse(content={"detail": detail}, status_code=status_code)
 
 
-async def record_click_background(
-    short_code: str,
-    ip_address: str | None,
-    user_agent: str | None,
-    referrer: str | None,
-    session_factory: async_sessionmaker[AsyncSession],
-) -> None:
-    """Persist a click event asynchronously in a fresh DB session."""
-    async with session_factory() as db:
-        stmt = select(URL).where(URL.short_code == short_code, URL.is_active.is_(True))
-        db_url = (await db.execute(stmt)).scalars().first()
-        if not db_url:
-            return
-
-        click = Click(
-            url_id=db_url.id,
-            ip_address=ip_address,
-            user_agent=user_agent,
-            referrer=referrer,
-        )
-        db.add(click)
-        db_url.clicks += 1
-        db.add(db_url)
-        await db.commit()
-
-
 @router.get("/{short_code}", summary="Redirect to original URL")
 async def redirect_to_url(
     short_code: str,
@@ -65,7 +60,7 @@ async def redirect_to_url(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db_session),
     cache: CacheService = Depends(get_cache),
-    session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+    dispatcher: ClickDispatcher = Depends(get_click_dispatcher),
     remaining: int = Depends(rate_limit),
 ) -> Response:
     """Redirect a short code to its original URL."""
@@ -79,14 +74,7 @@ async def redirect_to_url(
 
     cached_url = await cache.get_url(short_code)
     if cached_url:
-        background_tasks.add_task(
-            record_click_background,
-            short_code,
-            ip_address,
-            user_agent,
-            referrer,
-            session_factory,
-        )
+        dispatcher(background_tasks, short_code, ip_address, user_agent, referrer)
         return RedirectResponse(
             url=cached_url,
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
@@ -120,14 +108,7 @@ async def redirect_to_url(
         ttl = min(max(secs, 1), settings.cache_ttl_seconds)
 
     await cache.cache_url(short_code, db_url.original_url, expire=ttl)
-    background_tasks.add_task(
-        record_click_background,
-        short_code,
-        ip_address,
-        user_agent,
-        referrer,
-        session_factory,
-    )
+    dispatcher(background_tasks, short_code, ip_address, user_agent, referrer)
 
     return RedirectResponse(
         url=db_url.original_url,

@@ -63,5 +63,13 @@ disallow_untyped_decorators = false
 module = "shortify.main"
 disallow_untyped_decorators = false
 
+[[tool.mypy.overrides]]
+module = "shortify.worker.*"
+disallow_untyped_decorators = false
+
+[[tool.mypy.overrides]]
+module = "celery.*"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

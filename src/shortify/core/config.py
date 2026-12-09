@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     cache_ttl_seconds: int = 3600
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
+    celery_broker_url: str = "redis://localhost:6379/1"
+    celery_result_backend: str = "redis://localhost:6379/2"
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False)
 
