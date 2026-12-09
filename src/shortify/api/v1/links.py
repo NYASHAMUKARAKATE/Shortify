@@ -5,7 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from shortify.api.deps import get_current_user
+from shortify.api.deps import get_current_user, rate_limit
 from shortify.core.base62 import generate_short_code
 from shortify.core.cache import CacheService, get_cache
 from shortify.core.database import get_db_session
@@ -35,6 +35,7 @@ async def create_short_url(
     url_in: URLCreate,
     current_user: User = Depends(get_current_user),
     cache: CacheService = Depends(get_cache),
+    _: int = Depends(rate_limit),
 ) -> Any:
     """Create a new shortened URL and warm the cache."""
 

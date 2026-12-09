@@ -3,7 +3,9 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.future import select
 
+from shortify.api.deps import rate_limit
 from shortify.core.cache import CacheService, get_cache
+from shortify.core.config import settings
 from shortify.core.database import get_db_session, get_session_factory
 from shortify.models.click import Click
 from shortify.models.url import URL
@@ -45,11 +47,16 @@ async def redirect_to_url(
     db: AsyncSession = Depends(get_db_session),
     cache: CacheService = Depends(get_cache),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+    remaining: int = Depends(rate_limit),
 ) -> RedirectResponse:
     """Redirect a short code to its original URL."""
     ip_address = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
     referrer = request.headers.get("referer")
+    rl_headers = {
+        "X-RateLimit-Limit": str(settings.rate_limit_requests),
+        "X-RateLimit-Remaining": str(remaining),
+    }
 
     cached_url = await cache.get_url(short_code)
     if cached_url:
@@ -64,6 +71,7 @@ async def redirect_to_url(
         return RedirectResponse(
             url=cached_url,
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+            headers=rl_headers,
         )
 
     stmt = select(URL).where(URL.short_code == short_code, URL.is_active.is_(True))
@@ -89,4 +97,5 @@ async def redirect_to_url(
     return RedirectResponse(
         url=db_url.original_url,
         status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        headers=rl_headers,
     )
