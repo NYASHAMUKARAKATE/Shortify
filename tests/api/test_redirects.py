@@ -147,3 +147,37 @@ async def test_redirect_records_click_on_cache_miss(
     clicks = result.scalars().all()
     assert len(clicks) == 1
     assert clicks[0].user_agent == "TestBot/1.0"
+
+
+async def test_redirect_records_click_on_cache_hit(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    fake_redis: FakeRedis,
+) -> None:
+    headers = await _create_user_and_login(async_client, "cacheclicks@example.com")
+
+    create_res = await async_client.post(
+        "/api/v1/links",
+        json={"original_url": "https://www.cacheclick.com"},
+        headers=headers,
+    )
+    data = create_res.json()
+    short_code = data["short_code"]
+    url_id = data["id"]
+
+    # Cache is warmed; redirect hits Redis directly
+    assert await fake_redis.get(f"shortify:url:{short_code}") is not None
+    res = await async_client.get(
+        f"/{short_code}",
+        headers={
+            "User-Agent": "CacheBot/2.0",
+            "Referer": "https://google.com",
+        },
+    )
+    assert res.status_code == 307
+
+    result = await db_session.execute(select(Click).where(Click.url_id == url_id))
+    clicks = result.scalars().all()
+    assert len(clicks) == 1
+    assert clicks[0].user_agent == "CacheBot/2.0"
+    assert clicks[0].referrer == "https://google.com"

@@ -17,3 +17,8 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     """Dependency for FastAPI to get a database session."""
     async with async_session_maker() as session:
         yield session
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """Return the async session maker for background tasks."""
+    return async_session_maker

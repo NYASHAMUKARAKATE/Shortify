@@ -1,47 +1,71 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.future import select
 
 from shortify.core.cache import CacheService, get_cache
-from shortify.core.database import get_db_session
+from shortify.core.database import get_db_session, get_session_factory
 from shortify.models.click import Click
 from shortify.models.url import URL
 
 router = APIRouter(tags=["Redirects"])
 
 
-async def record_click(db: AsyncSession, url: URL, request: Request) -> None:
-    """Record a click event with request metadata."""
-    click = Click(
-        url_id=url.id,
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
-        referrer=request.headers.get("referer"),
-    )
-    db.add(click)
-    url.clicks += 1
-    db.add(url)
-    await db.commit()
+async def record_click_background(
+    short_code: str,
+    ip_address: str | None,
+    user_agent: str | None,
+    referrer: str | None,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Persist a click event asynchronously in a fresh DB session."""
+    async with session_factory() as db:
+        stmt = select(URL).where(URL.short_code == short_code, URL.is_active.is_(True))
+        db_url = (await db.execute(stmt)).scalars().first()
+        if not db_url:
+            return
+
+        click = Click(
+            url_id=db_url.id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            referrer=referrer,
+        )
+        db.add(click)
+        db_url.clicks += 1
+        db.add(db_url)
+        await db.commit()
 
 
 @router.get("/{short_code}", summary="Redirect to original URL")
 async def redirect_to_url(
     short_code: str,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db_session),
     cache: CacheService = Depends(get_cache),
+    session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
 ) -> RedirectResponse:
     """Redirect a short code to its original URL."""
-    # 1. Check cache
+    ip_address = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+    referrer = request.headers.get("referer")
+
     cached_url = await cache.get_url(short_code)
     if cached_url:
+        background_tasks.add_task(
+            record_click_background,
+            short_code,
+            ip_address,
+            user_agent,
+            referrer,
+            session_factory,
+        )
         return RedirectResponse(
             url=cached_url,
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
         )
 
-    # 2. DB fallback
     stmt = select(URL).where(URL.short_code == short_code, URL.is_active.is_(True))
     result = await db.execute(stmt)
     db_url = result.scalars().first()
@@ -52,13 +76,16 @@ async def redirect_to_url(
             detail="URL not found",
         )
 
-    # 3. Populate cache
     await cache.cache_url(short_code, db_url.original_url)
+    background_tasks.add_task(
+        record_click_background,
+        short_code,
+        ip_address,
+        user_agent,
+        referrer,
+        session_factory,
+    )
 
-    # 4. Record click event
-    await record_click(db, db_url, request)
-
-    # 5. Redirect
     return RedirectResponse(
         url=db_url.original_url,
         status_code=status.HTTP_307_TEMPORARY_REDIRECT,

@@ -6,7 +6,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from shortify.core.cache import CacheService, get_cache
-from shortify.core.database import get_db_session
+from shortify.core.database import get_db_session, get_session_factory
 from shortify.main import app
 from shortify.models.base import Base
 
@@ -49,6 +49,7 @@ async def async_client(
         return CacheService(fake_redis)
 
     app.dependency_overrides[get_db_session] = override_get_db_session
+    app.dependency_overrides[get_session_factory] = lambda: TestingSessionLocal
     app.dependency_overrides[get_cache] = override_get_cache
 
     transport = ASGITransport(app=app)
