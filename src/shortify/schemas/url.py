@@ -18,6 +18,7 @@ class URLCreate(BaseModel):
             "Must be alphanumeric, underscores, or hyphens."
         ),
     )
+    expires_at: datetime | None = None
 
 
 class URLResponse(BaseModel):
@@ -28,6 +29,7 @@ class URLResponse(BaseModel):
     short_code: str
     clicks: int
     is_active: bool
+    expires_at: datetime | None = None
     created_at: datetime
     user_id: str
 

@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from fakeredis.aioredis import FakeRedis
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -181,3 +183,67 @@ async def test_redirect_records_click_on_cache_hit(
     assert len(clicks) == 1
     assert clicks[0].user_agent == "CacheBot/2.0"
     assert clicks[0].referrer == "https://google.com"
+
+
+async def test_redirect_not_found_html_accept_header(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    res = await async_client.get(
+        "/missing-code", headers={"Accept": "text/html,application/xhtml+xml"}
+    )
+    assert res.status_code == 404
+    assert "text/html" in res.headers["content-type"]
+    assert "404 - Link Not Found" in res.text
+
+
+async def test_redirect_expired_link_returns_410_json_and_html(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    fake_redis: FakeRedis,
+) -> None:
+    headers = await _create_user_and_login(async_client, "expired@example.com")
+    past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+
+    create_res = await async_client.post(
+        "/api/v1/links",
+        json={"original_url": "https://www.expired.com", "expires_at": past},
+        headers=headers,
+    )
+    assert create_res.status_code == 201
+    short_code = create_res.json()["short_code"]
+
+    # Should NOT be warmed in cache
+    assert await fake_redis.get(f"shortify:url:{short_code}") is None
+
+    res_json = await async_client.get(f"/{short_code}")
+    assert res_json.status_code == 410
+    assert res_json.json()["detail"] == "This short link has expired"
+
+    res_html = await async_client.get(f"/{short_code}", headers={"Accept": "text/html"})
+    assert res_html.status_code == 410
+    assert "text/html" in res_html.headers["content-type"]
+    assert "410 - Link Expired" in res_html.text
+
+
+async def test_redirect_future_expiration_caps_cache_ttl(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    fake_redis: FakeRedis,
+) -> None:
+    headers = await _create_user_and_login(async_client, "futureexp@example.com")
+    future = (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat()
+
+    create_res = await async_client.post(
+        "/api/v1/links",
+        json={"original_url": "https://www.future.com", "expires_at": future},
+        headers=headers,
+    )
+    assert create_res.status_code == 201
+    short_code = create_res.json()["short_code"]
+
+    ttl = await fake_redis.ttl(f"shortify:url:{short_code}")
+    assert 0 < ttl <= 120
+
+    res = await async_client.get(f"/{short_code}")
+    assert res.status_code == 307
+    assert res.headers["location"] == "https://www.future.com/"

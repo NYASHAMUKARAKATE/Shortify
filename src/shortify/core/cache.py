@@ -58,9 +58,11 @@ class CacheService:
 
     # -- URL-specific helpers --
 
-    async def cache_url(self, short_code: str, original_url: str) -> None:
+    async def cache_url(
+        self, short_code: str, original_url: str, expire: int | None = None
+    ) -> None:
         """Cache a short_code → original_url mapping."""
-        await self.set(f"{CACHE_PREFIX}{short_code}", original_url)
+        await self.set(f"{CACHE_PREFIX}{short_code}", original_url, expire=expire)
 
     async def get_url(self, short_code: str) -> str | None:
         """Look up a cached URL by short_code."""

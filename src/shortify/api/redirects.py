@@ -1,5 +1,7 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from fastapi.responses import RedirectResponse
+from datetime import datetime
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.future import select
 
@@ -11,6 +13,23 @@ from shortify.models.click import Click
 from shortify.models.url import URL
 
 router = APIRouter(tags=["Redirects"])
+
+
+def _error_response(
+    request: Request, status_code: int, title: str, detail: str
+) -> Response:
+    """Return HTML or JSON error based on the Accept header."""
+    accept = request.headers.get("accept", "").lower()
+    if "text/html" in accept:
+        html = (
+            "<!DOCTYPE html><html><head><title>"
+            f"{status_code} {title}"
+            "</title></head><body>"
+            f"<h1>{status_code} - {title}</h1><p>{detail}</p>"
+            "</body></html>"
+        )
+        return HTMLResponse(content=html, status_code=status_code)
+    return JSONResponse(content={"detail": detail}, status_code=status_code)
 
 
 async def record_click_background(
@@ -48,7 +67,7 @@ async def redirect_to_url(
     cache: CacheService = Depends(get_cache),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
     remaining: int = Depends(rate_limit),
-) -> RedirectResponse:
+) -> Response:
     """Redirect a short code to its original URL."""
     ip_address = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
@@ -79,12 +98,28 @@ async def redirect_to_url(
     db_url = result.scalars().first()
 
     if not db_url:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="URL not found",
+        return _error_response(
+            request,
+            status.HTTP_404_NOT_FOUND,
+            "Link Not Found",
+            "URL not found",
         )
 
-    await cache.cache_url(short_code, db_url.original_url)
+    if db_url.expires_at is not None and db_url.expires_at <= datetime.utcnow():
+        await cache.invalidate_url(short_code)
+        return _error_response(
+            request,
+            status.HTTP_410_GONE,
+            "Link Expired",
+            "This short link has expired",
+        )
+
+    ttl: int | None = None
+    if db_url.expires_at is not None:
+        secs = int((db_url.expires_at - datetime.utcnow()).total_seconds())
+        ttl = min(max(secs, 1), settings.cache_ttl_seconds)
+
+    await cache.cache_url(short_code, db_url.original_url, expire=ttl)
     background_tasks.add_task(
         record_click_background,
         short_code,

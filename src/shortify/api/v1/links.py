@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -8,6 +9,7 @@ from sqlalchemy.future import select
 from shortify.api.deps import get_current_user, rate_limit
 from shortify.core.base62 import generate_short_code
 from shortify.core.cache import CacheService, get_cache
+from shortify.core.config import settings
 from shortify.core.database import get_db_session
 from shortify.models.click import Click
 from shortify.models.url import URL
@@ -65,17 +67,28 @@ async def create_short_url(
                 detail="Could not generate a unique short code.",
             )
 
+    expires_at = url_in.expires_at
+    if expires_at is not None and expires_at.tzinfo is not None:
+        expires_at = expires_at.astimezone(timezone.utc).replace(tzinfo=None)
+
     db_url = URL(
         original_url=str(url_in.original_url),
         short_code=short_code,
         user_id=current_user.id,
+        expires_at=expires_at,
     )
     db.add(db_url)
     await db.commit()
     await db.refresh(db_url)
 
-    # Warm the cache immediately
-    await cache.cache_url(db_url.short_code, db_url.original_url)
+    # Warm cache only if not already expired; cap TTL to expiration
+    if db_url.expires_at is None:
+        await cache.cache_url(db_url.short_code, db_url.original_url)
+    else:
+        remaining = int((db_url.expires_at - datetime.utcnow()).total_seconds())
+        if remaining > 0:
+            ttl = min(remaining, settings.cache_ttl_seconds)
+            await cache.cache_url(db_url.short_code, db_url.original_url, expire=ttl)
 
     return db_url
 
