@@ -1,6 +1,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -8,8 +9,15 @@ from shortify.api.deps import get_current_user
 from shortify.core.base62 import generate_short_code
 from shortify.core.cache import CacheService, get_cache
 from shortify.core.database import get_db_session
+from shortify.models.click import Click
 from shortify.models.url import URL
 from shortify.models.user import User
+from shortify.schemas.click import (
+    ClickResponse,
+    DailyClickCount,
+    LinkStatsResponse,
+    ReferrerCount,
+)
 from shortify.schemas.url import URLCreate, URLResponse
 
 router = APIRouter(prefix="/links", tags=["Links"])
@@ -124,3 +132,74 @@ async def delete_short_url(
 
     # Invalidate cache
     await cache.invalidate_url(db_url.short_code)
+
+
+@router.get(
+    "/{url_id}/stats",
+    response_model=LinkStatsResponse,
+    summary="Get link analytics",
+)
+async def read_link_stats(
+    *,
+    db: AsyncSession = Depends(get_db_session),
+    url_id: str,
+    current_user: User = Depends(get_current_user),
+) -> LinkStatsResponse:
+    """Return click analytics for a short URL owned by the user."""
+    stmt = select(URL).where(
+        URL.id == url_id,
+        URL.user_id == current_user.id,
+        URL.is_active.is_(True),
+    )
+    result = await db.execute(stmt)
+    db_url = result.scalars().first()
+
+    if not db_url:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="URL not found"
+        )
+
+    day_expr = func.date(Click.created_at)
+    daily_stmt = (
+        select(day_expr.label("day"), func.count(Click.id).label("total"))
+        .where(Click.url_id == url_id)
+        .group_by(day_expr)
+        .order_by(day_expr.desc())
+        .limit(30)
+    )
+    daily_rows = (await db.execute(daily_stmt)).all()
+    clicks_by_day = [
+        DailyClickCount(date=str(day), count=total) for day, total in daily_rows
+    ]
+
+    ref_count = func.count(Click.id).label("total")
+    ref_stmt = (
+        select(Click.referrer, ref_count)
+        .where(Click.url_id == url_id)
+        .group_by(Click.referrer)
+        .order_by(ref_count.desc())
+        .limit(10)
+    )
+    ref_rows = (await db.execute(ref_stmt)).all()
+    top_referrers = [
+        ReferrerCount(referrer=referrer, count=total) for referrer, total in ref_rows
+    ]
+
+    recent_stmt = (
+        select(Click)
+        .where(Click.url_id == url_id)
+        .order_by(Click.created_at.desc())
+        .limit(20)
+    )
+    recent_rows = (await db.execute(recent_stmt)).scalars().all()
+    recent_clicks = [ClickResponse.model_validate(c) for c in recent_rows]
+
+    return LinkStatsResponse(
+        url_id=db_url.id,
+        short_code=db_url.short_code,
+        original_url=db_url.original_url,
+        total_clicks=db_url.clicks,
+        clicks_by_day=clicks_by_day,
+        top_referrers=top_referrers,
+        recent_clicks=recent_clicks,
+    )
