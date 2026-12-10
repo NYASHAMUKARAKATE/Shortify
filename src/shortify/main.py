@@ -46,6 +46,7 @@ async def request_logging_middleware(
 ) -> Response:
     """Bind a correlation ID to structlog context and log each request."""
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    request.state.request_id = request_id
     structlog.contextvars.clear_contextvars()
     structlog.contextvars.bind_contextvars(request_id=request_id)
 
@@ -64,6 +65,28 @@ async def request_logging_middleware(
         return response
     finally:
         structlog.contextvars.clear_contextvars()
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Catch unhandled exceptions, log critically, and return sanitized 500."""
+    request_id = getattr(request.state, "request_id", None) or request.headers.get(
+        "X-Request-ID"
+    )
+    logger.critical(
+        "unhandled_exception",
+        method=request.method,
+        path=request.url.path,
+        request_id=request_id,
+        exc_info=exc,
+    )
+    content: dict[str, Any] = {"detail": "Internal server error"}
+    if request_id:
+        content["request_id"] = request_id
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content=content,
+    )
 
 
 @app.get("/health", tags=["Health"])
