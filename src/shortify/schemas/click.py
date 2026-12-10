@@ -1,6 +1,9 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
+
+AnalyticsGroupBy = Literal["day", "week", "country", "referrer"]
 
 
 class ClickResponse(BaseModel):
@@ -25,6 +28,16 @@ class ReferrerCount(BaseModel):
     count: int
 
 
+class CountryCount(BaseModel):
+    country: str | None
+    count: int
+
+
+class GroupedClickCount(BaseModel):
+    key: str | None
+    count: int
+
+
 class LinkStatsResponse(BaseModel):
     url_id: str
     short_code: str
@@ -32,4 +45,6 @@ class LinkStatsResponse(BaseModel):
     total_clicks: int
     clicks_by_day: list[DailyClickCount]
     top_referrers: list[ReferrerCount]
+    top_countries: list[CountryCount] = []
+    breakdown: list[GroupedClickCount] = []
     recent_clicks: list[ClickResponse]

@@ -1,7 +1,7 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -15,8 +15,11 @@ from shortify.models.click import Click
 from shortify.models.url import URL
 from shortify.models.user import User
 from shortify.schemas.click import (
+    AnalyticsGroupBy,
     ClickResponse,
+    CountryCount,
     DailyClickCount,
+    GroupedClickCount,
     LinkStatsResponse,
     ReferrerCount,
 )
@@ -148,6 +151,28 @@ async def delete_short_url(
     await cache.invalidate_url(db_url.short_code)
 
 
+async def _group_clicks(
+    db: AsyncSession,
+    url_id: str,
+    group_expr: Any,
+    since: datetime,
+    order_by_key: bool = False,
+    limit: int = 30,
+) -> list[tuple[Any, int]]:
+    """Aggregate clicks for a URL by the given SQL expression."""
+    count_expr = func.count(Click.id).label("total")
+    order_col = group_expr.desc() if order_by_key else count_expr.desc()
+    stmt = (
+        select(group_expr, count_expr)
+        .where(Click.url_id == url_id, Click.created_at >= since)
+        .group_by(group_expr)
+        .order_by(order_col)
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).all()
+    return [(row[0], int(row[1])) for row in rows]
+
+
 @router.get(
     "/{url_id}/stats",
     response_model=LinkStatsResponse,
@@ -158,6 +183,10 @@ async def read_link_stats(
     db: AsyncSession = Depends(get_db_session),
     url_id: str,
     current_user: User = Depends(get_current_user),
+    group_by: AnalyticsGroupBy | None = Query(
+        None, description="Group clicks by day, week, country, or referrer"
+    ),
+    days: int = Query(30, ge=1, le=365, description="Lookback window in days"),
 ) -> LinkStatsResponse:
     """Return click analytics for a short URL owned by the user."""
     stmt = select(URL).where(
@@ -173,31 +202,48 @@ async def read_link_stats(
             status_code=status.HTTP_404_NOT_FOUND, detail="URL not found"
         )
 
+    since = datetime.utcnow() - timedelta(days=days)
     day_expr = func.date(Click.created_at)
-    daily_stmt = (
-        select(day_expr.label("day"), func.count(Click.id).label("total"))
-        .where(Click.url_id == url_id)
-        .group_by(day_expr)
-        .order_by(day_expr.desc())
-        .limit(30)
+
+    daily_rows = await _group_clicks(
+        db, url_id, day_expr, since, order_by_key=True, limit=days
     )
-    daily_rows = (await db.execute(daily_stmt)).all()
     clicks_by_day = [
         DailyClickCount(date=str(day), count=total) for day, total in daily_rows
     ]
 
-    ref_count = func.count(Click.id).label("total")
-    ref_stmt = (
-        select(Click.referrer, ref_count)
-        .where(Click.url_id == url_id)
-        .group_by(Click.referrer)
-        .order_by(ref_count.desc())
-        .limit(10)
-    )
-    ref_rows = (await db.execute(ref_stmt)).all()
+    ref_rows = await _group_clicks(db, url_id, Click.referrer, since, limit=10)
     top_referrers = [
-        ReferrerCount(referrer=referrer, count=total) for referrer, total in ref_rows
+        ReferrerCount(referrer=ref, count=total) for ref, total in ref_rows
     ]
+
+    country_rows = await _group_clicks(db, url_id, Click.country, since, limit=10)
+    top_countries = [
+        CountryCount(country=country, count=total) for country, total in country_rows
+    ]
+
+    breakdown: list[GroupedClickCount] = []
+    if group_by is not None:
+        dialect = db.bind.dialect.name if db.bind else "postgresql"
+        week_expr = (
+            func.strftime("%Y-W%W", Click.created_at)
+            if dialect == "sqlite"
+            else func.to_char(Click.created_at, 'IYYY-"W"IW')
+        )
+        group_map: dict[str, tuple[Any, bool]] = {
+            "day": (day_expr, True),
+            "week": (week_expr, True),
+            "country": (Click.country, False),
+            "referrer": (Click.referrer, False),
+        }
+        expr, sort_by_key = group_map[group_by]
+        grouped_rows = await _group_clicks(
+            db, url_id, expr, since, order_by_key=sort_by_key, limit=50
+        )
+        breakdown = [
+            GroupedClickCount(key=str(k) if k is not None else None, count=total)
+            for k, total in grouped_rows
+        ]
 
     recent_stmt = (
         select(Click)
@@ -215,5 +261,7 @@ async def read_link_stats(
         total_clicks=db_url.clicks,
         clicks_by_day=clicks_by_day,
         top_referrers=top_referrers,
+        top_countries=top_countries,
+        breakdown=breakdown,
         recent_clicks=recent_clicks,
     )
