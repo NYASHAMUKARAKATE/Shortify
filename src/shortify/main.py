@@ -1,8 +1,11 @@
-from collections.abc import AsyncIterator
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, status
+import structlog
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,15 +13,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from shortify.api.redirects import router as redirects_router
 from shortify.api.router import api_router
 from shortify.core.cache import CacheService, close_redis, get_cache, init_redis
+from shortify.core.config import settings
 from shortify.core.database import get_db_session
+from shortify.core.logging import configure_logging, get_logger
+
+configure_logging(settings.log_level)
+logger = get_logger("shortify.api")
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Manage startup and shutdown resources."""
     await init_redis()
+    logger.info("app_startup")
     yield
     await close_redis()
+    logger.info("app_shutdown")
 
 
 app = FastAPI(
@@ -27,6 +37,33 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def request_logging_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Bind a correlation ID to structlog context and log each request."""
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    structlog.contextvars.clear_contextvars()
+    structlog.contextvars.bind_contextvars(request_id=request_id)
+
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        response.headers["X-Request-ID"] = request_id
+        logger.info(
+            "request_completed",
+            method=request.method,
+            path=request.url.path,
+            status_code=response.status_code,
+            duration_ms=duration_ms,
+        )
+        return response
+    finally:
+        structlog.contextvars.clear_contextvars()
 
 
 @app.get("/health", tags=["Health"])

@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     """Application settings."""
 
     project_name: str = "Shortify"
+    log_level: str = "INFO"
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/shortify"
     secret_key: str = "supersecretkey-change-in-production"
     algorithm: str = "HS256"
