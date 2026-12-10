@@ -21,6 +21,7 @@ redis = "^5.0.1"
 celery = "^5.3.6"
 python-multipart = "^0.0.32"
 structlog = "^26.1.0"
+gunicorn = "^27.0.1"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"
