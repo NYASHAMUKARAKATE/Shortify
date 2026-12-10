@@ -33,6 +33,10 @@ router = APIRouter(prefix="/links", tags=["Links"])
     response_model=URLResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create a short URL",
+    responses={
+        409: {"description": "Custom alias already exists"},
+        429: {"description": "Rate limit exceeded"},
+    },
 )
 async def create_short_url(
     *,
@@ -177,6 +181,7 @@ async def _group_clicks(
     "/{url_id}/stats",
     response_model=LinkStatsResponse,
     summary="Get link analytics",
+    responses={404: {"description": "URL not found"}},
 )
 async def read_link_stats(
     *,

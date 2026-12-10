@@ -53,7 +53,16 @@ def _error_response(
     return JSONResponse(content={"detail": detail}, status_code=status_code)
 
 
-@router.get("/{short_code}", summary="Redirect to original URL")
+@router.get(
+    "/{short_code}",
+    summary="Redirect to original URL",
+    responses={
+        307: {"description": "Temporary redirect to target URL"},
+        404: {"description": "Short link not found"},
+        410: {"description": "Short link has expired"},
+        429: {"description": "Rate limit exceeded"},
+    },
+)
 async def redirect_to_url(
     short_code: str,
     request: Request,

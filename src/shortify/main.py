@@ -31,10 +31,35 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     logger.info("app_shutdown")
 
 
+OPENAPI_TAGS = [
+    {
+        "name": "Users",
+        "description": "User registration, JWT login, and profile endpoints.",
+    },
+    {
+        "name": "Links",
+        "description": "Create, list, delete, and inspect short URL analytics.",
+    },
+    {
+        "name": "Redirects",
+        "description": "High-throughput short-code resolution and click tracking.",
+    },
+    {
+        "name": "Health",
+        "description": "Liveness and readiness probes for DB and Redis.",
+    },
+]
+
 app = FastAPI(
     title=settings.project_name,
-    description="Enterprise URL Shortener & Analytics Platform",
+    summary="Enterprise URL Shortener & Analytics Platform",
+    description=(
+        "High-throughput async URL shortener built with FastAPI, PostgreSQL, "
+        "Redis caching/rate-limiting, and Celery background click analytics."
+    ),
     version=settings.app_version,
+    openapi_tags=OPENAPI_TAGS,
+    license_info={"name": "MIT"},
     lifespan=lifespan,
 )
 

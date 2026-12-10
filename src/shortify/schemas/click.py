@@ -48,3 +48,23 @@ class LinkStatsResponse(BaseModel):
     top_countries: list[CountryCount] = []
     breakdown: list[GroupedClickCount] = []
     recent_clicks: list[ClickResponse]
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "url_id": "c7b8c9d0-1234-4567-89ab-cdef01234567",
+                    "short_code": "pydocs",
+                    "original_url": "https://docs.python.org/3/",
+                    "total_clicks": 42,
+                    "clicks_by_day": [{"date": "2026-12-10", "count": 42}],
+                    "top_referrers": [
+                        {"referrer": "https://news.ycombinator.com", "count": 20}
+                    ],
+                    "top_countries": [{"country": "US", "count": 25}],
+                    "breakdown": [{"key": "US", "count": 25}],
+                    "recent_clicks": [],
+                }
+            ]
+        }
+    }
