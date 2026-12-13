@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shortify-worker
+  labels:
+    app: shortify-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shortify-worker
+  template:
+    metadata:
+      labels:
+        app: shortify-worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: worker
+          image: ghcr.io/your-org/shortify:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - celery
+            - -A
+            - shortify.worker.celery_app
+            - worker
+            - --loglevel=info
+          envFrom:
+            - configMapRef:
+                name: shortify-config
+            - secretRef:
+                name: shortify-secret
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"

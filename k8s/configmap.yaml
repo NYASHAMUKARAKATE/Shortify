@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shortify-config
+data:
+  PROJECT_NAME: "Shortify"
+  APP_VERSION: "0.1.0"
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "INFO"
+  ALGORITHM: "HS256"
+  ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+  CACHE_TTL_SECONDS: "3600"
+  RATE_LIMIT_REQUESTS: "60"
+  RATE_LIMIT_WINDOW_SECONDS: "60"
